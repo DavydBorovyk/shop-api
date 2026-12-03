@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <title>Магазин Shop</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 900px; margin: 20px auto; padding: 0 10px; }
+        h1 { margin-bottom: 5px; }
+        h2 { margin-top: 30px; border-bottom: 2px solid #ccc; padding-bottom: 4px; }
+        table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+        th, td { border: 1px solid #888; padding: 6px 10px; text-align: left; }
+        th { background: #eee; }
+        input, button { padding: 6px; margin: 4px 4px 4px 0; }
+        button { cursor: pointer; }
+        .ok { color: green; font-weight: bold; }
+        .err { color: red; font-weight: bold; }
+        .box { background: #f6f6f6; padding: 10px; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+<h1>Магазин Shop</h1>
+<p>Веб-застосунок до лабораторної роботи №3 (REST + SQL Server)</p>
+
+<h2>1. Товари</h2>
+<button onclick="loadGoods()">Оновити список</button>
+<table id="goodsTable"></table>
+<div id="goodDetails" class="box" style="display:none"></div>
+
+<h2>2. Додати продаж (процедура usp_ins_sale)</h2>
+<input id="saleGood" type="number" placeholder="Номер товару">
+<input id="saleCheck" type="number" placeholder="Номер чека">
+<input id="saleQty" type="number" placeholder="Кількість">
+<button onclick="addSale()">Додати</button>
+<div id="saleMsg"></div>
+
+<h2>3. Знизити ціни відділу (процедура usp_reduce_prices)</h2>
+<input id="deptId" type="number" placeholder="Номер відділу">
+<input id="percent" type="number" step="0.1" placeholder="Відсоток">
+<button onclick="reducePrices()">Знизити</button>
+<div id="reduceMsg"></div>
+
+<h2>4. Функції</h2>
+<div>
+    <b>Скалярна функція count_goods:</b> скільки товарів дешевше за
+    <input id="priceInput" type="number" placeholder="Ціна">
+    <button onclick="countGoods()">Порахувати</button>
+    <div id="countMsg"></div>
+</div>
+<div style="margin-top:15px">
+    <b>Табличнa функція max_check_by_producer:</b> виробник
+    <input id="producerInput" type="text" placeholder="Наприклад, Яготин">
+    <button onclick="maxCheck()">Знайти чек</button>
+    <div id="checkMsg"></div>
+</div>
+
+<script>
+    // Показати повідомлення: успіх зеленим, помилка червоним
+    function show(id, text, isError) {
+        const el = document.getElementById(id);
+        el.className = isError ? 'err' : 'ok';
+        el.textContent = text;
+    }
+
+    // Єдина функція запиту: якщо сервер повернув помилку, показуємо її текст
+    async function request(url, options) {
+        const response = await fetch(url, options);
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(body.error || ('Помилка сервера: ' + response.status));
+        }
+        return body;
+    }
+
+    // 1. Список товарів
+    async function loadGoods() {
+        const goods = await request('/api/goods');
+        const table = document.getElementById('goodsTable');
+        let html = '<tr><th>ID</th><th>Назва</th><th>Ціна</th><th>Кількість</th><th>Виробник</th><th>Відділ</th><th></th></tr>';
+        for (const g of goods) {
+            html += '<tr><td>' + g.GOOD_ID + '</td><td>' + g.NAME + '</td><td>' + g.PRICE +
+                '</td><td>' + g.QUANTITY + '</td><td>' + g.PRODUCER + '</td><td>' + g.DEPT_ID +
+                '</td><td><button onclick="showGood(' + g.GOOD_ID + ')">Докладно</button></td></tr>';
+        }
+        table.innerHTML = html;
+    }
+
+    // Один товар: дані, відділ і всі продажі
+    async function showGood(id) {
+        const g = await request('/api/goods/' + id);
+        let html = '<b>' + g.NAME + '</b> (товар №' + g.GOOD_ID + ')<br>' +
+            'Ціна: ' + g.PRICE + ', кількість: ' + g.QUANTITY + ', виробник: ' + g.PRODUCER + '<br>' +
+            'Відділ: ' + g.DEPT_NAME + ' (№' + g.DEPT_ID + ')<br><br><b>Продажі цього товару:</b>';
+        if (g.sales.length === 0) {
+            html += '<br>Продажів немає';
+        } else {
+            html += '<table><tr><th>ID продажу</th><th>Чек</th><th>Дата</th><th>Кількість</th></tr>';
+            for (const s of g.sales) {
+                html += '<tr><td>' + s.SALE_ID + '</td><td>' + s.CHECK_NO + '</td><td>' +
+                    s.DATE_SALE + '</td><td>' + s.QUANTITY + '</td></tr>';
+            }
+            html += '</table>';
+        }
+        const box = document.getElementById('goodDetails');
+        box.innerHTML = html;
+        box.style.display = 'block';
+    }
+
+    // 2. Додати продаж
+    async function addSale() {
+        try {
+            const data = {
+                goodId: Number(document.getElementById('saleGood').value),
+                checkNo: Number(document.getElementById('saleCheck').value),
+                quantity: Number(document.getElementById('saleQty').value)
+            };
+            const res = await request('/api/sales', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            });
+            show('saleMsg', res.status, false);
+            loadGoods();
+        } catch (e) {
+            show('saleMsg', 'Помилка: ' + e.message, true);
+        }
+    }
+
+    // 3. Знизити ціни
+    async function reducePrices() {
+        try {
+            const dept = document.getElementById('deptId').value;
+            const percent = document.getElementById('percent').value;
+            const res = await request('/api/departments/' + dept + '/reduce-prices?percent=' + percent, {
+                method: 'POST'
+            });
+            show('reduceMsg', res.status, false);
+            loadGoods();
+        } catch (e) {
+            show('reduceMsg', 'Помилка: ' + e.message, true);
+        }
+    }
+
+    // 4a. Скалярна функція
+    async function countGoods() {
+        try {
+            const price = document.getElementById('priceInput').value;
+            const res = await request('/api/functions/count-goods?price=' + price);
+            show('countMsg', 'Дешевших за ' + res.price + ': ' + res.count, false);
+        } catch (e) {
+            show('countMsg', 'Помилка: ' + e.message, true);
+        }
+    }
+
+    // 4b. Табличнa функція
+    async function maxCheck() {
+        try {
+            const producer = document.getElementById('producerInput').value;
+            const res = await request('/api/functions/max-check?producer=' + encodeURIComponent(producer));
+            show('checkMsg', 'Результат: ' + res.map(r => r.RESULT).join(', '), false);
+        } catch (e) {
+            show('checkMsg', 'Помилка: ' + e.message, true);
+        }
+    }
+
+    loadGoods();
+</script>
+
+</body>
+</html>
